@@ -1,0 +1,3 @@
+export const CONFIGURACION = {
+  TOTAL_DECLARACIONES: 20
+}

@@ -1,0 +1,141 @@
+
+import { NextResponse } from 'next/server'
+import { obtenerSesion } from '@/lib/session'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { evaluarRespuesta } from '@/lib/evaluar-respuesta'
+
+export async function POST(request: Request) {
+  try {
+    const estudiante = await obtenerSesion()
+
+    if (!estudiante) {
+      return NextResponse.json(
+        { mensaje: 'Debes iniciar sesión.' },
+        { status: 401 }
+      )
+    }
+
+    const { asignacion_id, veredicto, justificacion } =
+      await request.json()
+
+    if (
+      !Number.isInteger(asignacion_id) ||
+      !['VERDADERO', 'FALSO'].includes(veredicto) ||
+      typeof justificacion !== 'string' ||
+      !justificacion.trim()
+    ) {
+      return NextResponse.json(
+        { mensaje: 'Debes seleccionar una respuesta y escribir tu justificación.' },
+        { status: 400 }
+      )
+    }
+
+    const { data: asignacion, error: errorAsignacion } =
+      await supabaseAdmin
+        .from('Asignaciones')
+        .select('id, declaracion_id')
+        .eq('id', asignacion_id)
+        .eq('estudiante_id', estudiante.id)
+        .eq('estado', 'pendiente')
+        .maybeSingle()
+
+    if (errorAsignacion || !asignacion) {
+      return NextResponse.json(
+        { mensaje: 'La asignación no está disponible.' },
+        { status: 404 }
+      )
+    }
+
+    const { data: respuestaExistente } = await supabaseAdmin
+      .from('Respuestas')
+      .select('id')
+      .eq('asignacion_id', asignacion_id)
+      .maybeSingle()
+
+    if (respuestaExistente) {
+      return NextResponse.json(
+        { mensaje: 'Esta declaración ya fue respondida.' },
+        { status: 409 }
+      )
+    }
+
+    const { data: declaracion, error: errorDeclaracion } =
+      await supabaseAdmin
+        .from('Declaraciones')
+        .select('declaracion, veredicto, tema, nivel_dificultad')
+        .eq('id', asignacion.declaracion_id)
+        .single()
+
+    if (errorDeclaracion || !declaracion) {
+      console.error('ERROR AL CONSULTAR DECLARACIÓN:', errorDeclaracion)
+
+      return NextResponse.json(
+        { mensaje: 'No fue posible consultar la declaración para evaluarla.' },
+        { status: 500 }
+      )
+    }
+
+    const evaluacion = await evaluarRespuesta({
+      declaracion: declaracion.declaracion,
+      veredictoCorrecto: declaracion.veredicto,
+      veredictoEstudiante: veredicto,
+      justificacion: justificacion.trim(),
+      tema: declaracion.tema,
+      nivelDificultad: declaracion.nivel_dificultad
+    })
+
+    const { error: errorRespuesta } = await supabaseAdmin
+      .from('Respuestas')
+      .insert({
+        asignacion_id,
+        veredicto_estudiante: veredicto,
+        justificacion: justificacion.trim(),
+        fecha_respuesta: new Date().toISOString(),
+        estado: 'enviada',
+        puntaje: evaluacion.puntaje,
+        retroalimentacion: evaluacion.retroalimentacion,
+        evaluacion_ia: evaluacion,
+        fecha_evaluacion: new Date().toISOString()
+      })
+
+    if (errorRespuesta) {
+      console.error(
+        `ERROR AL GUARDAR RESPUESTA: ${errorRespuesta.code} | ${errorRespuesta.message} | ${errorRespuesta.details} | ${errorRespuesta.hint}`
+      )
+
+      return NextResponse.json(
+        { mensaje: 'No fue posible guardar tu respuesta y evaluación.' },
+        { status: 500 }
+      )
+    }
+
+    const { error: errorActualizacion } = await supabaseAdmin
+      .from('Asignaciones')
+      .update({ estado: 'completada' })
+      .eq('id', asignacion_id)
+      .eq('estudiante_id', estudiante.id)
+
+    if (errorActualizacion) {
+      console.error('ERROR AL ACTUALIZAR ASIGNACIÓN:', errorActualizacion)
+
+      return NextResponse.json(
+        { mensaje: 'La respuesta se guardó, pero no se pudo actualizar la asignación.' },
+        { status: 500 }
+      )
+    }
+
+    return NextResponse.json({
+      mensaje: 'Tu respuesta fue evaluada y guardada correctamente.',
+      puntaje: evaluacion.puntaje,
+      retroalimentacion: evaluacion.retroalimentacion
+    })
+
+  } catch (error) {
+    console.error('ERROR GENERAL RESPUESTAS:', error)
+
+    return NextResponse.json(
+      { mensaje: 'Ocurrió un error al procesar y evaluar tu respuesta.' },
+      { status: 500 }
+    )
+  }
+}
