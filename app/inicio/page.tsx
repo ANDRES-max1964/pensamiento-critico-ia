@@ -1,5 +1,4 @@
 
-
 import { obtenerSesion } from '@/lib/session'
 import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
@@ -36,7 +35,15 @@ export default async function Inicio() {
     .limit(1)
     .maybeSingle()
 
-  const relacion = data?.Declaraciones as unknown as
+  const { count: totalDesafiosAsignados, error: errorConteo } =
+    await supabaseAdmin
+      .from('Asignaciones')
+      .select('id', { count: 'exact', head: true })
+      .eq('estudiante_id', estudiante.id)
+
+  const totalDesafios = totalDesafiosAsignados || 0
+
+  const relacion = data?.Declaraciones as
     | {
         id: number
         tema: string
@@ -54,6 +61,77 @@ export default async function Inicio() {
   const declaracion = Array.isArray(relacion)
     ? relacion[0]
     : relacion
+
+  let resumen = null
+  let errorResumen = false
+
+  if (errorConteo) {
+    console.error('ERROR AL CONTAR DESAFÍOS:', errorConteo)
+    errorResumen = true
+  }
+
+  if (!data && !error) {
+    const { data: asignaciones, error: errorAsignaciones } =
+      await supabaseAdmin
+        .from('Asignaciones')
+        .select('id, estado')
+        .eq('estudiante_id', estudiante.id)
+
+    if (errorAsignaciones) {
+      console.error('ERROR AL CONSULTAR ASIGNACIONES:', errorAsignaciones)
+      errorResumen = true
+    } else {
+      const idsAsignaciones = (asignaciones || []).map(
+        asignacion => asignacion.id
+      )
+
+      const { data: respuestas, error: errorRespuestas } =
+        idsAsignaciones.length > 0
+          ? await supabaseAdmin
+              .from('Respuestas')
+              .select('asignacion_id, puntaje')
+              .in('asignacion_id', idsAsignaciones)
+          : { data: [], error: null }
+
+      if (errorRespuestas) {
+        console.error('ERROR AL CONSULTAR RESPUESTAS:', errorRespuestas)
+        errorResumen = true
+      } else {
+        const totalDesafios = (asignaciones || []).length
+
+        const desafiosCompletados = (asignaciones || []).filter(
+          asignacion => asignacion.estado === 'completada'
+        ).length
+
+        const puntajeTotal = (respuestas || []).reduce(
+          (suma, respuesta) =>
+            suma + Number(respuesta.puntaje || 0),
+          0
+        )
+
+        const cantidadRespuestas = (respuestas || []).length
+
+        const promedio = cantidadRespuestas > 0
+          ? puntajeTotal / cantidadRespuestas
+          : 0
+
+        resumen = {
+          totalDesafios,
+          desafiosCompletados,
+          puntajeTotal,
+          puntajeMaximo: totalDesafios * 10,
+          promedio,
+          terminado:
+            totalDesafios > 0 &&
+            desafiosCompletados === totalDesafios
+        }
+      }
+    }
+  }
+
+  console.log('ESTUDIANTE:', estudiante.id)
+  console.log('RESUMEN CALCULADO:', resumen)
+  console.log('ERROR RESUMEN:', errorResumen)
 
   return (
     <main className="min-h-screen bg-slate-100 px-6 py-12">
@@ -75,50 +153,88 @@ export default async function Inicio() {
             <p className="text-center text-red-600">
               No pudimos cargar tu declaración. Intenta nuevamente.
             </p>
-          ) : !data || !declaracion ? (
+          ) : data && declaracion ? (
+            <FormularioRespuesta
+              asignacionId={data.id}
+              orden={data.orden}
+              nivelDificultad={declaracion.nivel_dificultad}
+              totalDesafios={totalDesafios}
+              tema={declaracion.tema}
+              declaracion={declaracion.declaracion}
+            />
+          ) : errorResumen ? (
+            <p className="py-8 text-center text-red-600">
+              No fue posible consultar tus resultados. Intenta nuevamente.
+            </p>
+          ) : resumen?.terminado ? (
+            <div className="py-6 text-center">
+
+              <h2 className="text-3xl font-bold text-slate-800">
+                ¡Felicitaciones, {estudiante.nombre}!
+              </h2>
+
+              <p className="mt-3 text-lg text-slate-600">
+                ¡Has completado todos tus desafíos!
+              </p>
+
+              <div className="mt-8 grid grid-cols-2 gap-4">
+
+                <div className="rounded-xl bg-blue-50 p-5">
+                  <p className="text-sm font-semibold text-slate-500">
+                    Desafíos completados
+                  </p>
+
+                  <p className="mt-2 text-3xl font-bold text-blue-700">
+                    {resumen.desafiosCompletados}/{resumen.totalDesafios}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-blue-50 p-5">
+                  <p className="text-sm font-semibold text-slate-500">
+                    Puntaje acumulado
+                  </p>
+
+                  <p className="mt-2 text-3xl font-bold text-blue-700">
+                    {resumen.puntajeTotal}/{resumen.puntajeMaximo}
+                  </p>
+                </div>
+
+              </div>
+
+              <div className="mt-4 rounded-xl bg-slate-50 p-6">
+                <p className="text-sm font-semibold text-slate-500">
+                  Promedio de tus evaluaciones
+                </p>
+
+                <p className="mt-2 text-4xl font-bold text-slate-800">
+                  {resumen.promedio.toFixed(1)}
+                  <span className="text-xl text-slate-400"> / 10</span>
+                </p>
+              </div>
+
+              <p className="mt-8 leading-relaxed text-slate-600">
+                Has demostrado curiosidad, capacidad de análisis y ganas de aprender.
+                ¡Sigue cuestionando, investigando y formando tus propias opiniones!
+              </p>
+
+            </div>
+          ) : (
             <div className="py-8 text-center">
               <h2 className="text-2xl font-bold text-slate-800">
-                ¡Has completado tus desafíos!
+                No tienes desafíos pendientes
               </h2>
+
               <p className="mt-3 text-slate-600">
                 Pronto tendrás nuevas declaraciones para resolver.
               </p>
             </div>
-          ) : (
-            <>
-              <div className="mb-6 flex items-center justify-between">
-                <span className="rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
-                  Desafío {data.orden}
-                </span>
-
-                <span className="text-sm text-slate-500">
-                  Nivel {declaracion.nivel_dificultad}
-                </span>
-              </div>
-
-              <p className="mb-3 text-sm font-semibold uppercase tracking-wider text-blue-600">
-                Tema: {declaracion.tema}
-              </p>
-
-              <h2 className="text-xl font-semibold text-slate-700">
-                Lee atentamente esta declaración:
-              </h2>
-
-              <div className="mt-5 rounded-xl bg-blue-50 p-6">
-                <p className="text-xl leading-relaxed text-slate-800">
-                  {declaracion.declaracion}
-                </p>
-              </div>
-
-              <p className="mt-6 text-center text-slate-600">
-                ¿Qué piensas? ¿Crees que esta afirmación es verdadera o falsa?
-              </p>
-
-              <FormularioRespuesta asignacionId={data.id} />
-            </>
           )}
 
-          <form action="/api/cerrar-sesion" method="POST" className="mt-8 text-center">
+          <form
+            action="/api/cerrar-sesion"
+            method="POST"
+            className="mt-8 text-center"
+          >
             <button
               type="submit"
               className="rounded-lg bg-slate-200 px-5 py-3 font-semibold text-slate-700 hover:bg-slate-300"

@@ -127,6 +127,10 @@ export async function POST(request: Request) {
     return NextResponse.json({
       mensaje: 'Tu respuesta fue evaluada y guardada correctamente.',
       puntaje: evaluacion.puntaje,
+      puntaje_veredicto: evaluacion.puntaje_veredicto,
+      puntaje_razonamiento: evaluacion.puntaje_razonamiento,
+      puntaje_comprension: evaluacion.puntaje_comprension,
+      puntaje_claridad: evaluacion.puntaje_claridad,
       retroalimentacion: evaluacion.retroalimentacion
     })
 
