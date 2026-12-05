@@ -30,6 +30,17 @@ export async function POST(request: Request) {
       )
     }
 
+    const numeroPalabras = justificacion.trim().split(/\s+/).length
+
+    if (numeroPalabras < 90) {
+      return NextResponse.json(
+        {
+          mensaje: `Tu explicación debe tener mínimo 90 palabras. Actualmente tiene ${numeroPalabras}.`
+        },
+        { status: 400 }
+      )
+    }
+
     const { data: asignacion, error: errorAsignacion } =
       await supabaseAdmin
         .from('Asignaciones')

@@ -35,9 +35,20 @@ export default function FormularioRespuesta({
   const [enviando, setEnviando] = useState(false)
   const [evaluacion, setEvaluacion] = useState<ResultadoEvaluacion | null>(null)
 
+  const numeroPalabras = justificacion.trim()
+    ? justificacion.trim().split(/\s+/).length
+    : 0
+
+  const palabrasFaltantes = Math.max(0, 90 - numeroPalabras)
+
   async function enviarRespuesta() {
-    if (!asignacionId || !veredicto || !justificacion.trim()) {
-      setMensaje('Selecciona una respuesta y escribe tu justificación.')
+    if (!asignacionId || !veredicto) {
+      setMensaje('Selecciona una respuesta antes de continuar.')
+      return
+    }
+
+    if (numeroPalabras < 90) {
+      setMensaje(`Tu explicación debe tener mínimo 90 palabras. Te faltan ${palabrasFaltantes} palabras.`)
       return
     }
 
@@ -94,13 +105,13 @@ export default function FormularioRespuesta({
       </div>
 
       {evaluacion ? (
-        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-6">
+        <div className="rounded-2xl border border-blue-90 bg-blue-50 p-6">
 
           <h2 className="text-2xl font-bold text-slate-800 text-center">
             Tu respuesta
           </h2>
 
-          <div className="mt-5 rounded-xl border border-violet-200 bg-violet-50 p-6">
+          <div className="mt-5 rounded-xl border border-violet-90 bg-violet-50 p-6">
             <p className="text-xl leading-relaxed text-slate-800">
               {declaracion}
             </p>
@@ -111,11 +122,7 @@ export default function FormularioRespuesta({
               Elegiste
             </p>
 
-            <p className={`mt-2 text-xl font-bold ${
-              veredicto === 'VERDADERO'
-                ? 'text-green-700'
-                : 'text-red-700'
-            }`}>
+            <p className="mt-2 text-xl font-bold text-green-700">
               {veredicto}
             </p>
           </div>
@@ -212,7 +219,7 @@ export default function FormularioRespuesta({
         </div>
       ) : (
         <>
-          <p className="mb-3 text-sm font-semibold uppercase tracking-wider text-blue-600">
+          <p className="mb-3 text-xl font-semibold uppercase tracking-wider text-blue-600">
             {tema}
           </p>
 
@@ -220,7 +227,7 @@ export default function FormularioRespuesta({
             Lee atentamente esta declaración:
           </h2>
 
-          <div className="mt-5 rounded-xl border border-violet-200 bg-violet-50 p-6">
+          <div className="mt-5 rounded-xl border border-violet-90 bg-violet-50 p-6">
             <p className="text-xl leading-relaxed text-slate-800">
               {declaracion}
             </p>
@@ -237,7 +244,7 @@ export default function FormularioRespuesta({
               className={`rounded-xl border-2 p-4 font-bold transition ${
                 veredicto === 'VERDADERO'
                   ? 'border-green-600 bg-green-100 text-green-800'
-                  : 'border-slate-200 bg-white text-slate-600'
+                  : 'border-slate-90 bg-white text-slate-90'
               }`}
             >
               VERDADERO
@@ -248,8 +255,8 @@ export default function FormularioRespuesta({
               onClick={() => setVeredicto('FALSO')}
               className={`rounded-xl border-2 p-4 font-bold transition ${
                 veredicto === 'FALSO'
-                  ? 'border-red-600 bg-red-100 text-red-800'
-                  : 'border-slate-200 bg-white text-slate-600'
+                  ? 'border-green-600 bg-green-100 text-green-800'
+                  : 'border-slate-90 bg-white text-slate-600'
               }`}
             >
               FALSO
@@ -257,30 +264,49 @@ export default function FormularioRespuesta({
           </div>
 
           <div className="mt-8">
-            <label className="mb-3 block font-semibold text-slate-700">
+            <label className="mb-3 block text-sm font-semibold text-slate-700">
               Explica por qué elegiste esa respuesta:
             </label>
 
             <textarea
               value={justificacion}
-              onChange={(e) => setJustificacion(e.target.value)}
-              placeholder="Escribe aquí tu explicación..."
-              rows={5}
+              onChange={(e) => {
+                setJustificacion(e.target.value)
+                setMensaje('')
+              }}
+              placeholder="Escribe aquí tu explicación (mínimo 90 palabras)"
+              rows={7}
               className="w-full rounded-xl border border-slate-300 p-4 text-slate-700 outline-none focus:border-blue-500"
             />
+
+            <div className="mt-2 flex items-center justify-between text-sm">
+              <span className={numeroPalabras >= 90 ? 'font-semibold text-green-700' : 'text-slate-500'}>
+                {numeroPalabras} / 90 palabras
+              </span>
+
+              {palabrasFaltantes > 0 ? (
+                <span className="text-slate-500">
+                  Te faltan {palabrasFaltantes} palabras
+                </span>
+              ) : (
+                <span className="font-semibold text-green-700">
+                  ¡Ya puedes continuar!
+                </span>
+              )}
+            </div>
           </div>
 
           <button
             type="button"
             onClick={enviarRespuesta}
-            disabled={enviando || !asignacionId}
+            disabled={enviando || !asignacionId || numeroPalabras < 90 || !veredicto}
             className="mt-6 w-full rounded-xl bg-blue-600 p-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {enviando ? 'Evaluando tu respuesta...' : 'Enviar respuesta'}
           </button>
 
           {mensaje && (
-            <p className="mt-4 text-center text-sm text-slate-600">
+            <p className="mt-4 text-center text-sm text-red-600">
               {mensaje}
             </p>
           )}

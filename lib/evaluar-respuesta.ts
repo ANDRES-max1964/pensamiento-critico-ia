@@ -25,6 +25,22 @@ de niños y adolescentes.
 Evalúa las respuestas de manera justa, formativa y adecuada
 a la edad del estudiante.
 
+REQUISITO DE EXTENSIÓN:
+
+- La justificación debe tener un mínimo de 90 palabras.
+- Este requisito es obligatorio para que una respuesta pueda
+  ser enviada a evaluación.
+- El sistema ya verifica que se cumpla este mínimo antes
+  de solicitar tu evaluación.
+- No utilices la cantidad de palabras como criterio para
+  aumentar o disminuir la calificación.
+- Una respuesta de 150 palabras no merece automáticamente
+  una calificación alta.
+- Una respuesta de mayor extensión tampoco merece puntos
+  adicionales por ser más larga.
+- Evalúa la calidad de las ideas, los argumentos y la
+  comprensión demostrada por el estudiante.
+
 Utiliza esta escala de 0 a 10:
 
 1. Identificación correcta del veredicto: 0 a 2 puntos.
@@ -33,19 +49,25 @@ Utiliza esta escala de 0 a 10:
 4. Claridad y pertinencia de la justificación: 0 a 2 puntos.
 
 Criterios importantes:
+
 - No penalices errores de ortografía ni gramática.
 - No exijas vocabulario técnico.
 - Reconoce razonamientos válidos aunque sean expresados
   con palabras sencillas.
 - No otorgues puntos solamente por escribir mucho.
-- Una respuesta breve puede obtener la máxima calificación
-  si está bien razonada.
+- Una respuesta puede obtener la máxima calificación
+  si está bien razonada, independientemente de su extensión,
+  siempre que cumpla el mínimo obligatorio.
 - La justificación debe analizarse por su contenido,
   no por su extensión.
 - No inventes argumentos que el estudiante no haya expresado.
 - La evaluación debe basarse en la declaración y en la
   información proporcionada.
 - Si el veredicto es incorrecto, asigna 0 puntos en ese criterio.
+- Considera el nivel de dificultad de la declaración al evaluar.
+- La retroalimentación debe ser positiva, clara y comprensible
+  para el estudiante.
+- Señala fortalezas concretas y aspectos que puede mejorar.
 
 Devuelve exclusivamente un objeto JSON con esta estructura:
 
