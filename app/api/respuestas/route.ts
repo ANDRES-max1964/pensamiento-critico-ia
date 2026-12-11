@@ -4,6 +4,11 @@ import { obtenerSesion } from '@/lib/session'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { evaluarRespuesta } from '@/lib/evaluar-respuesta'
 
+// Máximo de desafíos pendientes simultáneamente.
+const LIMITE_DESAFIOS = 3
+console.log('VERSION DE RESPUESTAS CON DIAGNOSTICO')
+
+
 export async function POST(request: Request) {
   try {
     const estudiante = await obtenerSesion()
@@ -99,6 +104,7 @@ export async function POST(request: Request) {
       .from('Respuestas')
       .insert({
         asignacion_id,
+        estudiante_id: estudiante.id,
         veredicto_estudiante: veredicto,
         justificacion: justificacion.trim(),
         fecha_respuesta: new Date().toISOString(),
@@ -133,6 +139,69 @@ export async function POST(request: Request) {
         { mensaje: 'La respuesta se guardó, pero no se pudo actualizar la asignación.' },
         { status: 500 }
       )
+    }
+
+    console.log('ASIGNACION COMPLETADA:', asignacion_id)
+
+    // Consultar los desafíos que siguen pendientes.
+    const { data: pendientes, error: errorPendientes } =
+      await supabaseAdmin
+        .from('Asignaciones')
+        .select('id')
+        .eq('estudiante_id', estudiante.id)
+        .eq('estado', 'pendiente')
+
+    if (errorPendientes) {
+      console.error('ERROR AL CONSULTAR DESAFÍOS PENDIENTES:', errorPendientes)
+    } else {
+      const cuposDisponibles = Math.max(
+        0,
+        LIMITE_DESAFIOS - (pendientes || []).length
+      )
+
+      console.log('DIAGNOSTICO DE CUPOS:', {
+  estudiante: estudiante.id,
+  pendientes: (pendientes || []).length,
+  limite: LIMITE_DESAFIOS,
+  cuposDisponibles
+})
+
+      // Si hay cupos disponibles, buscar los siguientes desafíos en espera.
+      if (cuposDisponibles > 0) {
+        const { data: enEspera, error: errorEspera } =
+          await supabaseAdmin
+            .from('Asignaciones')
+            .select('id')
+            .eq('estudiante_id', estudiante.id)
+            .eq('estado', 'en espera')
+            .order('orden', { ascending: true, nullsFirst: false })
+            .order('id', { ascending: true })
+            .limit(cuposDisponibles)
+
+        if (errorEspera) {
+          console.error('ERROR AL CONSULTAR DESAFÍOS EN ESPERA:', errorEspera)
+        } else if (enEspera && enEspera.length > 0) {
+          const idsParaActivar = enEspera.map(a => a.id)
+
+          console.log('DESAFIOS EN ESPERA ENCONTRADOS:', enEspera)
+          
+          const { error: errorActivacion } = await supabaseAdmin
+            .from('Asignaciones')
+            .update({ estado: 'pendiente' })
+            .in('id', idsParaActivar)
+            .eq('estudiante_id', estudiante.id)
+            .eq('estado', 'en espera')
+
+          if (errorActivacion) {
+            console.error('ERROR AL ACTIVAR DESAFÍOS EN ESPERA:', errorActivacion)
+          } else {
+            console.log(
+              'DESAFÍOS ACTIVADOS DESDE ESPERA:',
+              idsParaActivar
+            )
+          }
+        }
+      }
     }
 
     return NextResponse.json({
