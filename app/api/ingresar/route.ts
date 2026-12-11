@@ -4,9 +4,9 @@ import { supabase } from '@/lib/supabase'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { crearSesion } from '@/lib/session'
 
-// Cantidad de declaraciones que recibirá cada estudiante
-const CANTIDAD_DECLARACIONES = 20
-
+// Máximo de desafíos pendientes simultáneamente.
+const LIMITE_DESAFIOS = 3
+console.log('VERSION DE INGRESO CON HERENCIA INSTITUCIONAL')
 export async function POST(request: Request) {
   try {
     const { codigo } = await request.json()
@@ -17,8 +17,9 @@ export async function POST(request: Request) {
       }, { status: 400 })
     }
 
+    // Validar estudiante e identificar su institución y unidad académica.
     const { data, error } = await supabase.rpc(
-      'validar_codigo_estudiante',
+      'validar_codigo_estudiante_v2',
       { p_codigo: codigo.trim() }
     )
 
@@ -38,61 +39,155 @@ export async function POST(request: Request) {
 
     const estudiante = data[0]
 
-    // Comprobar si el estudiante ya tiene asignaciones
-    const { data: asignaciones, error: errorAsignaciones } =
-      await supabaseAdmin
-        .from('Asignaciones')
-        .select('id')
-        .eq('estudiante_id', estudiante.id)
-        .limit(1)
+    if (!estudiante.institucion_id || !estudiante.unidad_academica_id) {
+      return NextResponse.json({
+        mensaje: 'El estudiante no tiene una institución o unidad académica asignada.'
+      }, { status: 400 })
+    }
 
-    if (errorAsignaciones) {
-      console.error('ERROR CONSULTANDO ASIGNACIONES:', errorAsignaciones)
+    // Consultar las unidades académicas activas de la institución.
+    const { data: unidades, error: errorUnidades } =
+      await supabaseAdmin
+        .from('Unidades_Academicas')
+        .select('id, parent_id, institucion_id')
+        .eq('institucion_id', estudiante.institucion_id)
+        .eq('estado', true)
+
+    if (errorUnidades) {
+      console.error('ERROR CONSULTANDO UNIDADES:', errorUnidades)
 
       return NextResponse.json({
-        mensaje: 'No fue posible consultar las asignaciones.'
+        mensaje: 'No fue posible consultar las unidades académicas.'
       }, { status: 500 })
     }
 
-    // Crear asignaciones solamente si todavía no tiene ninguna
-    if (!asignaciones || asignaciones.length === 0) {
+    // Construir la lista de la unidad del estudiante y sus unidades superiores.
+    const unidadesPorId = new Map(
+      (unidades || []).map(unidad => [Number(unidad.id), unidad])
+    )
 
-      // Consultar todas las declaraciones disponibles
-      const { data: declaraciones, error: errorDeclaraciones } =
-        await supabaseAdmin
-          .from('Declaraciones')
-          .select('id')
+    const unidadesAplicables: number[] = []
+    const unidadesVisitadas = new Set<number>()
 
-      if (errorDeclaraciones) {
-        console.error('ERROR CONSULTANDO DECLARACIONES:', errorDeclaraciones)
+    let unidadActualId: number | null =
+      Number(estudiante.unidad_academica_id)
 
-        return NextResponse.json({
-          mensaje: 'No fue posible consultar las declaraciones.'
-        }, { status: 500 })
+    while (unidadActualId !== null) {
+      if (unidadesVisitadas.has(unidadActualId)) {
+        break
       }
 
-      if (!declaraciones || declaraciones.length < CANTIDAD_DECLARACIONES) {
-        return NextResponse.json({
-          mensaje: `Se necesitan al menos ${CANTIDAD_DECLARACIONES} declaraciones para comenzar.`
-        }, { status: 400 })
+      unidadesVisitadas.add(unidadActualId)
+
+      const unidad = unidadesPorId.get(unidadActualId)
+
+      if (!unidad) {
+        break
       }
 
-      // Mezclar aleatoriamente las declaraciones
-      const seleccionadas = [...declaraciones]
-        .sort(() => Math.random() - 0.5)
-        .slice(0, CANTIDAD_DECLARACIONES)
+      unidadesAplicables.push(Number(unidad.id))
 
-      // Preparar las asignaciones
-      const nuevasAsignaciones = seleccionadas.map(
-        (declaracion, indice) => ({
-          estudiante_id: estudiante.id,
-          declaracion_id: declaracion.id,
-          orden: indice + 1,
-          estado: 'pendiente'
-        })
-      )
+      unidadActualId = unidad.parent_id
+        ? Number(unidad.parent_id)
+        : null
+    }
 
-      // Guardar las asignaciones
+    if (unidadesAplicables.length === 0) {
+      return NextResponse.json({
+        mensaje: 'No se encontró la unidad académica del estudiante.'
+      }, { status: 400 })
+    }
+
+    // Consultar las asignaciones institucionales activas.
+    const { data: asignacionesInstitucionales, error: errorInstitucionales } =
+      await supabaseAdmin
+        .from('Asignaciones_Unidades')
+        .select('id, declaracion_id, orden')
+        .in('unidad_academica_id', unidadesAplicables)
+        .eq('estado', 'activa')
+        .order('orden', { ascending: true })
+
+    if (errorInstitucionales) {
+      console.error('ERROR CONSULTANDO ASIGNACIONES INSTITUCIONALES:', errorInstitucionales)
+
+      return NextResponse.json({
+        mensaje: 'No fue posible consultar las asignaciones institucionales.'
+      }, { status: 500 })
+    }
+
+    // Consultar todas las asignaciones existentes del estudiante.
+    const { data: asignacionesExistentes, error: errorExistentes } =
+      await supabaseAdmin
+        .from('Asignaciones')
+        .select('id, declaracion_id, asignacion_unidad_id, orden, estado')
+        .eq('estudiante_id', estudiante.id)
+
+    if (errorExistentes) {
+      console.error('ERROR CONSULTANDO ASIGNACIONES:', errorExistentes)
+
+      return NextResponse.json({
+        mensaje: 'No fue posible consultar las asignaciones del estudiante.'
+      }, { status: 500 })
+    }
+
+    const existentes = asignacionesExistentes || []
+
+    // Identificar los orígenes y declaraciones que el estudiante ya tiene.
+    const origenesExistentes = new Set(
+      existentes
+        .map(asignacion => asignacion.asignacion_unidad_id)
+        .filter(id => id !== null)
+        .map(Number)
+    )
+
+    const declaracionesExistentes = new Set(
+      existentes.map(asignacion => Number(asignacion.declaracion_id))
+    )
+
+    // Calcular el último número de orden utilizado.
+    const maxOrden = existentes.reduce(
+      (maximo, asignacion) =>
+        Math.max(maximo, Number(asignacion.orden) || 0),
+      0
+    )
+
+    // Identificar nuevas asignaciones institucionales sin duplicar declaraciones.
+    const nuevasAsignaciones: {
+      estudiante_id: number
+      declaracion_id: number
+      asignacion_unidad_id: number
+      orden: number
+      estado: string
+    }[] = []
+
+    let siguienteOrden = maxOrden + 1
+
+    for (const asignacion of asignacionesInstitucionales || []) {
+      const origenId = Number(asignacion.id)
+      const declaracionId = Number(asignacion.declaracion_id)
+
+      if (
+        origenesExistentes.has(origenId) ||
+        declaracionesExistentes.has(declaracionId)
+      ) {
+        continue
+      }
+
+      nuevasAsignaciones.push({
+        estudiante_id: estudiante.id,
+        declaracion_id: declaracionId,
+        asignacion_unidad_id: origenId,
+        orden: siguienteOrden,
+        estado: 'en espera'
+      })
+
+      origenesExistentes.add(origenId)
+      declaracionesExistentes.add(declaracionId)
+      siguienteOrden++
+    }
+
+    // Guardar todas las nuevas asignaciones institucionales.
+    if (nuevasAsignaciones.length > 0) {
       const { error: errorInsertar } = await supabaseAdmin
         .from('Asignaciones')
         .insert(nuevasAsignaciones)
@@ -102,6 +197,69 @@ export async function POST(request: Request) {
 
         return NextResponse.json({
           mensaje: 'No fue posible crear las asignaciones.'
+        }, { status: 500 })
+      }
+    }
+
+    // Consultar nuevamente todas las asignaciones del estudiante.
+    const { data: todasLasAsignaciones, error: errorTodas } =
+      await supabaseAdmin
+        .from('Asignaciones')
+        .select('id, orden, estado')
+        .eq('estudiante_id', estudiante.id)
+        .in('estado', ['pendiente', 'en espera'])
+        .order('orden', { ascending: true, nullsFirst: false })
+        .order('id', { ascending: true })
+
+    if (errorTodas) {
+      console.error('ERROR CONSULTANDO ESTADOS:', errorTodas)
+
+      return NextResponse.json({
+        mensaje: 'No fue posible organizar los desafíos disponibles.'
+      }, { status: 500 })
+    }
+
+    // Mantener máximo tres desafíos pendientes.
+    const asignacionesOrdenadas = todasLasAsignaciones || []
+
+    const idsPendientes = asignacionesOrdenadas
+      .slice(0, LIMITE_DESAFIOS)
+      .map(asignacion => asignacion.id)
+
+    const idsEnEspera = asignacionesOrdenadas
+      .slice(LIMITE_DESAFIOS)
+      .map(asignacion => asignacion.id)
+
+    // Activar los primeros tres desafíos.
+    if (idsPendientes.length > 0) {
+      const { error: errorPendientes } = await supabaseAdmin
+        .from('Asignaciones')
+        .update({ estado: 'pendiente' })
+        .in('id', idsPendientes)
+        .eq('estudiante_id', estudiante.id)
+
+      if (errorPendientes) {
+        console.error('ERROR ACTIVANDO DESAFÍOS:', errorPendientes)
+
+        return NextResponse.json({
+          mensaje: 'No fue posible activar los desafíos.'
+        }, { status: 500 })
+      }
+    }
+
+    // Dejar los demás desafíos en espera.
+    if (idsEnEspera.length > 0) {
+      const { error: errorEspera } = await supabaseAdmin
+        .from('Asignaciones')
+        .update({ estado: 'en espera' })
+        .in('id', idsEnEspera)
+        .eq('estudiante_id', estudiante.id)
+
+      if (errorEspera) {
+        console.error('ERROR ORGANIZANDO DESAFÍOS EN ESPERA:', errorEspera)
+
+        return NextResponse.json({
+          mensaje: 'No fue posible organizar los desafíos pendientes.'
         }, { status: 500 })
       }
     }
