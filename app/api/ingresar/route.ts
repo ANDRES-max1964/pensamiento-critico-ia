@@ -6,7 +6,7 @@ import { crearSesion } from '@/lib/session'
 
 // Máximo de desafíos pendientes simultáneamente.
 const LIMITE_DESAFIOS = 3
-console.log('VERSION DE INGRESO CON HERENCIA INSTITUCIONAL')
+
 export async function POST(request: Request) {
   try {
     const { codigo } = await request.json()

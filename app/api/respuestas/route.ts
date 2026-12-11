@@ -6,8 +6,6 @@ import { evaluarRespuesta } from '@/lib/evaluar-respuesta'
 
 // Máximo de desafíos pendientes simultáneamente.
 const LIMITE_DESAFIOS = 3
-console.log('VERSION DE RESPUESTAS CON DIAGNOSTICO')
-
 
 export async function POST(request: Request) {
   try {
@@ -141,8 +139,6 @@ export async function POST(request: Request) {
       )
     }
 
-    console.log('ASIGNACION COMPLETADA:', asignacion_id)
-
     // Consultar los desafíos que siguen pendientes.
     const { data: pendientes, error: errorPendientes } =
       await supabaseAdmin
@@ -158,13 +154,6 @@ export async function POST(request: Request) {
         0,
         LIMITE_DESAFIOS - (pendientes || []).length
       )
-
-      console.log('DIAGNOSTICO DE CUPOS:', {
-  estudiante: estudiante.id,
-  pendientes: (pendientes || []).length,
-  limite: LIMITE_DESAFIOS,
-  cuposDisponibles
-})
 
       // Si hay cupos disponibles, buscar los siguientes desafíos en espera.
       if (cuposDisponibles > 0) {
@@ -183,8 +172,6 @@ export async function POST(request: Request) {
         } else if (enEspera && enEspera.length > 0) {
           const idsParaActivar = enEspera.map(a => a.id)
 
-          console.log('DESAFIOS EN ESPERA ENCONTRADOS:', enEspera)
-          
           const { error: errorActivacion } = await supabaseAdmin
             .from('Asignaciones')
             .update({ estado: 'pendiente' })
@@ -194,11 +181,6 @@ export async function POST(request: Request) {
 
           if (errorActivacion) {
             console.error('ERROR AL ACTIVAR DESAFÍOS EN ESPERA:', errorActivacion)
-          } else {
-            console.log(
-              'DESAFÍOS ACTIVADOS DESDE ESPERA:',
-              idsParaActivar
-            )
           }
         }
       }
