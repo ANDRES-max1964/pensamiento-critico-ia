@@ -4,9 +4,6 @@ import { obtenerSesion } from '@/lib/session'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { evaluarRespuesta } from '@/lib/evaluar-respuesta'
 
-// Máximo de desafíos pendientes simultáneamente.
-const LIMITE_DESAFIOS = 3
-
 export async function POST(request: Request) {
   try {
     const estudiante = await obtenerSesion()
@@ -28,7 +25,9 @@ export async function POST(request: Request) {
       !justificacion.trim()
     ) {
       return NextResponse.json(
-        { mensaje: 'Debes seleccionar una respuesta y escribir tu justificación.' },
+        {
+          mensaje: 'Debes seleccionar una respuesta y escribir tu justificación.'
+        },
         { status: 400 }
       )
     }
@@ -44,6 +43,7 @@ export async function POST(request: Request) {
       )
     }
 
+    // 1. Verificar que la asignación pertenece al estudiante.
     const { data: asignacion, error: errorAsignacion } =
       await supabaseAdmin
         .from('Asignaciones')
@@ -60,11 +60,22 @@ export async function POST(request: Request) {
       )
     }
 
-    const { data: respuestaExistente } = await supabaseAdmin
-      .from('Respuestas')
-      .select('id')
-      .eq('asignacion_id', asignacion_id)
-      .maybeSingle()
+    // 2. Consultar si ya existe una respuesta.
+    const { data: respuestaExistente, error: errorExistente } =
+      await supabaseAdmin
+        .from('Respuestas')
+        .select('id')
+        .eq('asignacion_id', asignacion_id)
+        .maybeSingle()
+
+    if (errorExistente) {
+      console.error('ERROR AL CONSULTAR RESPUESTA EXISTENTE:', errorExistente)
+
+      return NextResponse.json(
+        { mensaje: 'No fue posible verificar el estado de tu respuesta.' },
+        { status: 500 }
+      )
+    }
 
     if (respuestaExistente) {
       return NextResponse.json(
@@ -73,6 +84,7 @@ export async function POST(request: Request) {
       )
     }
 
+    // 3. Consultar la declaración.
     const { data: declaracion, error: errorDeclaracion } =
       await supabaseAdmin
         .from('Declaraciones')
@@ -89,6 +101,7 @@ export async function POST(request: Request) {
       )
     }
 
+    // 4. Evaluar la respuesta con inteligencia artificial.
     const evaluacion = await evaluarRespuesta({
       declaracion: declaracion.declaracion,
       veredictoCorrecto: declaracion.veredicto,
@@ -98,25 +111,26 @@ export async function POST(request: Request) {
       nivelDificultad: declaracion.nivel_dificultad
     })
 
-    const { error: errorRespuesta } = await supabaseAdmin
-      .from('Respuestas')
-      .insert({
-        asignacion_id,
-        estudiante_id: estudiante.id,
-        veredicto_estudiante: veredicto,
-        justificacion: justificacion.trim(),
-        fecha_respuesta: new Date().toISOString(),
-        estado: 'enviada',
-        puntaje: evaluacion.puntaje,
-        retroalimentacion: evaluacion.retroalimentacion,
-        evaluacion_ia: evaluacion,
-        fecha_evaluacion: new Date().toISOString()
-      })
-
-    if (errorRespuesta) {
-      console.error(
-        `ERROR AL GUARDAR RESPUESTA: ${errorRespuesta.code} | ${errorRespuesta.message} | ${errorRespuesta.details} | ${errorRespuesta.hint}`
+    // 5. Registrar la respuesta y activar los siguientes desafíos
+    // mediante una sola operación transaccional en Supabase.
+    const { data: resultado, error: errorRegistro } =
+      await supabaseAdmin.rpc(
+        'registrar_respuesta_y_activar_siguientes',
+        {
+          p_asignacion_id: asignacion_id,
+          p_estudiante_id: estudiante.id,
+          p_veredicto_estudiante: veredicto,
+          p_justificacion: justificacion.trim(),
+          p_fecha_respuesta: new Date().toISOString().replace('Z', ''),
+          p_puntaje: evaluacion.puntaje,
+          p_retroalimentacion: evaluacion.retroalimentacion,
+          p_evaluacion_ia: evaluacion,
+          p_fecha_evaluacion: new Date().toISOString()
+        }
       )
+
+    if (errorRegistro) {
+      console.error('ERROR AL REGISTRAR RESPUESTA EN SUPABASE:', errorRegistro)
 
       return NextResponse.json(
         { mensaje: 'No fue posible guardar tu respuesta y evaluación.' },
@@ -124,68 +138,36 @@ export async function POST(request: Request) {
       )
     }
 
-    const { error: errorActualizacion } = await supabaseAdmin
-      .from('Asignaciones')
-      .update({ estado: 'completada' })
-      .eq('id', asignacion_id)
-      .eq('estudiante_id', estudiante.id)
+    if (!resultado || resultado.status !== 'success') {
+      console.error('RESULTADO DEL REGISTRO:', resultado)
 
-    if (errorActualizacion) {
-      console.error('ERROR AL ACTUALIZAR ASIGNACIÓN:', errorActualizacion)
+      if (
+        resultado?.status === 'respuesta_ya_registrada' ||
+        resultado?.status === 'asignacion_no_pendiente'
+      ) {
+        return NextResponse.json(
+          { mensaje: 'Esta declaración ya fue respondida.' },
+          { status: 409 }
+        )
+      }
+
+      if (
+        resultado?.status === 'asignacion_no_encontrada' ||
+        resultado?.status === 'estudiante_no_encontrado'
+      ) {
+        return NextResponse.json(
+          { mensaje: 'La asignación no está disponible.' },
+          { status: 404 }
+        )
+      }
 
       return NextResponse.json(
-        { mensaje: 'La respuesta se guardó, pero no se pudo actualizar la asignación.' },
+        { mensaje: 'No fue posible completar el registro de tu respuesta.' },
         { status: 500 }
       )
     }
 
-    // Consultar los desafíos que siguen pendientes.
-    const { data: pendientes, error: errorPendientes } =
-      await supabaseAdmin
-        .from('Asignaciones')
-        .select('id')
-        .eq('estudiante_id', estudiante.id)
-        .eq('estado', 'pendiente')
-
-    if (errorPendientes) {
-      console.error('ERROR AL CONSULTAR DESAFÍOS PENDIENTES:', errorPendientes)
-    } else {
-      const cuposDisponibles = Math.max(
-        0,
-        LIMITE_DESAFIOS - (pendientes || []).length
-      )
-
-      // Si hay cupos disponibles, buscar los siguientes desafíos en espera.
-      if (cuposDisponibles > 0) {
-        const { data: enEspera, error: errorEspera } =
-          await supabaseAdmin
-            .from('Asignaciones')
-            .select('id')
-            .eq('estudiante_id', estudiante.id)
-            .eq('estado', 'en espera')
-            .order('orden', { ascending: true, nullsFirst: false })
-            .order('id', { ascending: true })
-            .limit(cuposDisponibles)
-
-        if (errorEspera) {
-          console.error('ERROR AL CONSULTAR DESAFÍOS EN ESPERA:', errorEspera)
-        } else if (enEspera && enEspera.length > 0) {
-          const idsParaActivar = enEspera.map(a => a.id)
-
-          const { error: errorActivacion } = await supabaseAdmin
-            .from('Asignaciones')
-            .update({ estado: 'pendiente' })
-            .in('id', idsParaActivar)
-            .eq('estudiante_id', estudiante.id)
-            .eq('estado', 'en espera')
-
-          if (errorActivacion) {
-            console.error('ERROR AL ACTIVAR DESAFÍOS EN ESPERA:', errorActivacion)
-          }
-        }
-      }
-    }
-
+    // 6. Devolver el resultado al estudiante.
     return NextResponse.json({
       mensaje: 'Tu respuesta fue evaluada y guardada correctamente.',
       puntaje: evaluacion.puntaje,
